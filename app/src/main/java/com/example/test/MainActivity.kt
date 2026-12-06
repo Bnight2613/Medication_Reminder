@@ -9,15 +9,16 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
-import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.appcompat.widget.SwitchCompat
 import androidx.recyclerview.widget.RecyclerView
 import com.example.test.databinding.ActivityMainBinding
+import java.util.Locale
 import java.util.UUID
 
 class MainActivity : AppCompatActivity() {
@@ -39,7 +40,7 @@ class MainActivity : AppCompatActivity() {
         ReminderManager.createChannel(this)
         requestNotificationPermissionIfNeeded()
 
-        adapter = MedAdapter(meds)
+        adapter = MedAdapter()
         binding.recycler.layoutManager = LinearLayoutManager(this)
         binding.recycler.adapter = adapter
 
@@ -63,6 +64,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("NotifyDataSetChanged") // full reload on resume; a diff would be overkill here
     private fun refresh() {
         meds = MedicationStore.load(this)
         adapter.notifyDataSetChanged()
@@ -74,7 +76,7 @@ class MainActivity : AppCompatActivity() {
         val nameEdit = view.findViewById<EditText>(R.id.editName)
         val doseEdit = view.findViewById<EditText>(R.id.editDose)
         val timeButton = view.findViewById<Button>(R.id.timeButton)
-        val reminderSwitch = view.findViewById<Switch>(R.id.reminderSwitch)
+        val reminderSwitch = view.findViewById<SwitchCompat>(R.id.reminderSwitch)
 
         var hour = 8
         var minute = 0
@@ -88,7 +90,7 @@ class MainActivity : AppCompatActivity() {
             minute = parts.getOrNull(1)?.toIntOrNull() ?: 0
             remindersOn = existing.remindersEnabled
         }
-        timeButton.text = String.format("%02d:%02d", hour, minute)
+        timeButton.text = String.format(Locale.US, "%02d:%02d", hour, minute)
         reminderSwitch.isChecked = remindersOn
 
         timeButton.setOnClickListener {
@@ -97,7 +99,7 @@ class MainActivity : AppCompatActivity() {
                 { _, h, m ->
                     hour = h
                     minute = m
-                    timeButton.text = String.format("%02d:%02d", hour, minute)
+                    timeButton.text = String.format(Locale.US, "%02d:%02d", hour, minute)
                 },
                 hour, minute, true
             ).show()
@@ -112,7 +114,7 @@ class MainActivity : AppCompatActivity() {
                     AlertDialog.Builder(this).setMessage("Please enter a name.").show()
                     return@setPositiveButton
                 }
-                val time = String.format("%02d:%02d", hour, minute)
+                val time = String.format(Locale.US, "%02d:%02d", hour, minute)
                 val dose = doseEdit.text.toString().trim()
                 if (existing == null) {
                     val med = Medication(
@@ -164,7 +166,7 @@ class MainActivity : AppCompatActivity() {
         val updated = med.copy(lastTakenDate = if (taken) MedicationStore.today() else null)
         meds[idx] = updated
         MedicationStore.save(this, meds)
-        adapter.notifyDataSetChanged()
+        adapter.notifyItemChanged(idx)
         val nm = getSystemService(android.app.NotificationManager::class.java) ?: return
         nm.cancel(med.id.hashCode())
         val builder = androidx.core.app.NotificationCompat.Builder(this, ReminderManager.CHANNEL_ID)
@@ -177,14 +179,17 @@ class MainActivity : AppCompatActivity() {
         nm.notify(med.id.hashCode() + 2, builder.build())
     }
 
-    inner class MedAdapter(private val meds: List<Medication>) :
-        RecyclerView.Adapter<MedAdapter.VH>() {
+    inner class MedAdapter : RecyclerView.Adapter<MedAdapter.VH>() {
+
+        // Read the activity's list live, so refresh() always shows current data.
+        private val meds: List<Medication>
+            get() = this@MainActivity.meds
 
         inner class VH(val v: View) : RecyclerView.ViewHolder(v) {
             val name: TextView = v.findViewById(R.id.name)
             val dose: TextView = v.findViewById(R.id.dose)
             val time: TextView = v.findViewById(R.id.time)
-            val switch: Switch = v.findViewById(R.id.reminderSwitch)
+            val switch: SwitchCompat = v.findViewById(R.id.reminderSwitch)
             val takeButton: Button = v.findViewById(R.id.takeButton)
         }
 
@@ -197,8 +202,8 @@ class MainActivity : AppCompatActivity() {
             val med = meds[position]
             val taken = med.isTakenToday(MedicationStore.today())
             holder.name.text = med.name
-            holder.dose.text = if (med.dose.isBlank()) "" else med.dose
-            holder.time.text = "⏰ " + med.time
+            holder.dose.text = med.dose.ifBlank { "" }
+            holder.time.text = getString(R.string.time_label, med.time)
             holder.switch.setOnCheckedChangeListener(null)
             holder.switch.isChecked = med.remindersEnabled
             holder.takeButton.text = if (taken) "Taken ✓" else "Take now"
@@ -214,7 +219,7 @@ class MainActivity : AppCompatActivity() {
             holder.itemView.setOnLongClickListener {
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle(med.name)
-                    .setItems(arrayOf("Edit", "Delete")) { d, which ->
+                    .setItems(arrayOf("Edit", "Delete")) { _, which ->
                         if (which == 0) showMedDialog(med) else deleteMed(med)
                     }
                     .show()
